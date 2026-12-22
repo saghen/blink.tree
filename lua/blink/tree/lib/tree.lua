@@ -38,7 +38,10 @@ function Tree.make_node(parent, path, filename, is_dir)
 end
 
 function Tree.destroy_node(node)
-  if node.git_repo then node.git_repo.destroy() end
+  if node.watch_unsubscribe then
+    node.watch_unsubscribe()
+    node.watch_unsubscribe = nil
+  end
 
   if node.children then
     for _, child in ipairs(node.children) do
@@ -107,45 +110,27 @@ end
 function Tree.make_children(parent, entries)
   local children = {}
 
-  -- scan directory and build nodes
+  -- build nodes from pre-sorted backend entries
   for _, entry in ipairs(entries) do
     local path = parent.path .. '/' .. entry.name
-    local node = Tree.make_node(parent, path, entry.name, entry.type == 'directory')
+    local node = Tree.make_node(parent, path, entry.name, entry.is_dir)
     -- TODO: move to renderer, differentiate between hidden and never_show
     local should_show = (not vim.tbl_contains(config.hide, node.filename))
       and (not vim.tbl_contains(config.never_show, node.filename))
     if should_show then table.insert(children, node) end
   end
 
-  -- sort by name (insensitive) and then by type (dir first)
-  table.sort(children, function(a, b)
-    if a.is_dir == b.is_dir then return string.lower(a.filename) < string.lower(b.filename) end
-    return a.is_dir
-  end)
-
   return children
 end
 
-function Tree.build_tree(parent, on_initial, on_change)
-  local fs = require('blink.tree.lib.fs')
-  local git = require('blink.tree.git')
+function Tree.build_tree(backend, parent, on_initial, on_change)
   if not parent.is_dir or not parent.expanded or parent.watch_unsubscribe then
     on_initial(parent, false)
     return
   end
 
   local is_initial = true
-  parent.watch_unsubscribe = fs.watch_dir(parent.path, function(entries)
-    -- check if this is a git repo
-    if not parent.git_repo then
-      for _, entry in ipairs(entries) do
-        if entry.type == 'directory' and entry.name == '.git' then
-          parent.git_repo = git.new(parent.path, on_change)
-          break
-        end
-      end
-    end
-
+  parent.watch_unsubscribe = backend:watch_dir(parent.path, function(entries)
     local cb = is_initial and on_initial or on_change
     is_initial = false
 
@@ -160,7 +145,7 @@ function Tree.build_tree(parent, on_initial, on_change)
       if child.is_dir and child.expanded then
         pending_scans = pending_scans + 1
 
-        Tree.build_tree(child, function(_, child_changed)
+        Tree.build_tree(backend, child, function(_, child_changed)
           changed = changed or child_changed
           pending_scans = pending_scans - 1
           if pending_scans == 0 then cb(parent, changed) end
@@ -174,22 +159,12 @@ function Tree.build_tree(parent, on_initial, on_change)
 end
 
 function Tree.clear_watch(node)
-  Tree.traverse(node, function()
-    if node.watch_unsubscribe then
-      node.watch_unsubscribe()
-      node.watch_unsubscribe = nil
+  Tree.traverse(node, function(n)
+    if n.watch_unsubscribe then
+      n.watch_unsubscribe()
+      n.watch_unsubscribe = nil
     end
   end)
-end
-
-function Tree.get_repo(node)
-  local repo = node.git_repo
-  local parent = node.parent
-  while parent ~= nil and repo == nil do
-    repo = parent.git_repo
-    parent = parent.parent
-  end
-  return repo
 end
 
 function Tree.traverse(node, cb)

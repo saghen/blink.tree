@@ -1,4 +1,5 @@
 target/
+lib/
 .archive.lua
 dual/
 result

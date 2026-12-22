@@ -1,5 +1,5 @@
 local api = vim.api
-local lib_tree = require('blink.tree.lib.tree')
+local git = require('blink.tree.git')
 
 local ns = api.nvim_create_namespace('blink_tree')
 
@@ -44,6 +44,7 @@ end
 function Renderer.new(bufnr)
   local self = setmetatable({}, { __index = Renderer })
   self.nodes_by_lines = nil
+  self.git_status = {}
   self.bufnr = bufnr
 
   local modified = {}
@@ -102,19 +103,15 @@ function Renderer.new(bufnr)
       end
 
       -- Git Status
-      local repo = lib_tree.get_repo(node)
-      if repo ~= nil and line_number > 0 then
-        local status = repo:get_status(node.path)
-        if status ~= nil then
-          local hl = repo.get_hl_for_status(status, node.is_dir)
-          if hl ~= nil then
-            api.nvim_buf_set_extmark(bufnr, ns, line_number, 0, {
-              end_col = render_state.length,
-              hl_group = hl,
-              hl_eol = true,
-              ephemeral = true,
-            })
-          end
+      if line_number > 0 then
+        local hl = git.get_hl_for_status(self.git_status[node.path])
+        if hl ~= nil then
+          api.nvim_buf_set_extmark(bufnr, ns, line_number, 0, {
+            end_col = render_state.length,
+            hl_group = hl,
+            hl_eol = true,
+            ephemeral = true,
+          })
         end
       end
 
@@ -151,8 +148,9 @@ function Renderer.get_modified_buffers()
   return modified
 end
 
-function Renderer:render_window(winnr, root)
+function Renderer:render_window(winnr, root, git_status)
   self.winnr = winnr
+  self.git_status = git_status or {}
 
   api.nvim_set_option_value('modifiable', true, { buf = self.bufnr })
 

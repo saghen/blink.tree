@@ -41,6 +41,14 @@ function Window.new()
     end,
   })
 
+  -- refresh git status on buffer save (covers edits inside collapsed directories)
+  api.nvim_create_autocmd('BufWritePost', {
+    group = self.augroup,
+    callback = function()
+      if self.tree ~= nil then self.tree:refresh_git() end
+    end,
+  })
+
   -- recreate the tree on dir change
   api.nvim_create_autocmd('DirChanged', {
     group = self.augroup,
@@ -124,7 +132,7 @@ function Window.new()
 end
 
 function Window:refresh()
-  -- todo:
+  if self.tree ~= nil then self.tree:refresh() end
 end
 
 function Window:ensure_buffer()
@@ -146,7 +154,7 @@ end
 function Window:render(callback)
   vim.schedule(function()
     if not self:is_open() then return end
-    self.nodes_by_line = self.renderer:render_window(self.winnr, self.tree.root)
+    self.nodes_by_line = self.renderer:render_window(self.winnr, self.tree.root, self.tree.git_status)
     if callback then callback() end
   end)
 end

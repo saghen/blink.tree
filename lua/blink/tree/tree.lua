@@ -1,3 +1,4 @@
+local Backend = require('blink.tree.backend')
 local fs = require('blink.tree.lib.fs')
 local lib_tree = require('blink.tree.lib.tree')
 local Tree = {}
@@ -7,9 +8,15 @@ function Tree.new(path, on_changed)
   self.path = path
   self.root = lib_tree.make_root(path)
   self.on_changed = on_changed
+  self.git_status = {}
+
+  self.backend = Backend.new(path, function(git_status)
+    self.git_status = git_status
+    self.on_changed()
+  end)
 
   -- immediately build
-  lib_tree.build_tree(self.root, function(tree)
+  lib_tree.build_tree(self.backend, self.root, function(tree)
     self.root = tree
     self.on_changed()
   end, function() self.on_changed() end)
@@ -30,13 +37,16 @@ function Tree:collapse(node)
 end
 
 function Tree:expand(node, callback)
-  if node.expanded then return callback() end
+  if node.expanded then
+    if callback then callback() end
+    return
+  end
 
   node.expanded = true
   local on_initial = function() self.on_changed(callback) end
   local on_change = function() self.on_changed() end
 
-  lib_tree.build_tree(node, on_initial, on_change)
+  lib_tree.build_tree(self.backend, node, on_initial, on_change)
 end
 
 function Tree:expand_path(path, callback)
@@ -57,7 +67,7 @@ function Tree:expand_path(path, callback)
         if child.expanded then return continue() end
         -- otherwise, expand the node but don't render
         child.expanded = true
-        return lib_tree.build_tree(child, continue, function() self.on_changed() end)
+        return lib_tree.build_tree(self.backend, child, continue, function() self.on_changed() end)
       end
     end
 
@@ -80,11 +90,20 @@ function Tree:find_node_by_path(path, parent)
   return nil
 end
 
+function Tree:refresh()
+  if self.backend then self.backend:refresh_all() end
+end
+
+function Tree:refresh_git()
+  if self.backend then self.backend:refresh_git() end
+end
+
 function Tree:destroy()
-  lib_tree.traverse(self.root, function(node)
-    if node.watch_unsubscribe then node.watch_unsubscribe() end
-    if node.git_repo then node.git_repo:destroy() end
-  end)
+  lib_tree.clear_watch(self.root)
+  if self.backend then
+    self.backend:destroy()
+    self.backend = nil
+  end
 end
 
 return Tree
